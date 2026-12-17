@@ -7,10 +7,11 @@ import mimetypes
 
 import jinja2
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from email.mime.text import MIMEText
 from email import utils, message_from_string
+from email.utils import formataddr, make_msgid
 
 
 from django.conf import settings
@@ -32,40 +33,56 @@ def send_mass_html_mail(subject: str, message: str, html_message, from_email, re
 
 def test_email_credentials(email, password, host, port, imap_host):
 
-    if settings.DEBUG:
+    if settings.DEBUG and not getattr(settings, 'VERIFY_SMTP_IN_DEBUG', False):
         return (True, "valid")
 
-    server = smtplib.SMTP(host, port, timeout=30.0)
-    server.starttls()
+    port = int(port)
+    server = None
 
     try:
-        # Log in to the email account
-        server.login(email, password)   
+        # Port 465 (Zoho, Yahoo, most hosted mail) is implicit SSL; 587 uses STARTTLS.
+        # Calling starttls() on a 465 connection hangs, so pick the right class.
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, timeout=30.0)
+        else:
+            server = smtplib.SMTP(host, port, timeout=30.0)
+            server.starttls()
+
+        server.login(email, password)
 
     except smtplib.SMTPAuthenticationError:
-        return (False, "Invalid credentials.")
-    
+        return (False, "Invalid credentials. If two-factor authentication is on (Zoho: always "
+                       "recommended), use an application-specific password, not your login password.")
+
     except Exception as e:
         return (False, f"An error occurred: {e}")
 
     finally:
-        # Close the server connection
-        server.quit()
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                pass
 
     if imap_host:
         try:
             with imaplib.IMAP4_SSL(imap_host) as client:
                 client.login(email, password)
-        
+
         except imaplib.IMAP4.error:
-            return (False, "Invalid Imap credentials")
+            return (False, "Invalid IMAP credentials. In Zoho Mail, enable IMAP access under "
+                           "Settings > Mail Accounts > IMAP.")
+
+        except Exception as e:
+            return (False, f"Could not reach IMAP host: {e}")
 
     return (True, "valid credentials")
 
 
 def send_email_with_attachments(subject, text_message, html_message, html_context={}, 
                                 from_email=None, recipient_list=[], attachments=None, \
-                                connection=None, imap_client:imaplib.IMAP4=None):
+                                connection=None, imap_client:imaplib.IMAP4=None,
+                                from_name=None, unsubscribe_email=None):
     # TODO: in the future enable user to save the sent mail to inbox
     subject_template = jinja_env.from_string(subject)
     subject = subject_template.render(html_context)
@@ -76,7 +93,23 @@ def send_email_with_attachments(subject, text_message, html_message, html_contex
     plain_template = jinja_env.from_string(text_message)
     text_message = plain_template.render(html_context)
 
-    email = EmailMultiAlternatives(subject, text_message, from_email, recipient_list, connection=connection or get_connection())
+    headers = {}
+    sender_address = from_email
+
+    if from_email and '@' in from_email:
+        # A Message-ID on the sender's own domain (instead of the server's hostname)
+        # and a proper "Name <address>" From header both help inbox placement.
+        headers['Message-ID'] = make_msgid(domain=from_email.split('@')[-1])
+
+        if from_name:
+            sender_address = formataddr((from_name, from_email))
+
+    if unsubscribe_email:
+        # Lets recipients opt out from the mail client's own "Unsubscribe" button.
+        headers['List-Unsubscribe'] = f'<mailto:{unsubscribe_email}?subject=unsubscribe>'
+
+    email = EmailMultiAlternatives(subject, text_message, sender_address, recipient_list,
+                                   connection=connection or get_connection(), headers=headers)
     email.attach_alternative(html_message, "text/html") 
 
     # if imap_client:
@@ -89,7 +122,8 @@ def send_email_with_attachments(subject, text_message, html_message, html_contex
             if content_type is None:
                 content_type = 'application/octet-stream'  # Fallback content type
 
-            email.attach(attachment.name, attachment.read(), content_type)
+            attachment.seek(0) # the same file object is reused for every recipient
+            email.attach(attachment.name.split('/')[-1], attachment.read(), content_type)
     
     
     return email.send()
@@ -104,20 +138,23 @@ def check_recipient_responded(email_address, start_date: datetime, end_date, ima
         NOTE: start_date and end_date must be in UTC
     """
 
-    if settings.DEBUG:
-        return random.choice([True, False])
-
     imap_client.select("INBOX")
     # Search for emails based on sender and date range
 
-    start_date = start_date.replace(tzinfo=pytz.UTC)
-    end_date = end_date.replace(tzinfo=pytz.UTC)
+    if imap_client is None:
+        # Without IMAP we cannot tell who replied; treat as not responded.
+        return False
+
+    start_date = start_date.astimezone(pytz.UTC) if start_date.tzinfo else start_date.replace(tzinfo=pytz.UTC)
+    end_date = end_date.astimezone(pytz.UTC) if end_date.tzinfo else end_date.replace(tzinfo=pytz.UTC)
 
     start_date_str = start_date.strftime("%d-%b-%Y")
-    end_date_str = end_date.strftime("%d-%b-%Y")
-        
-    # search_criteria = f'(FROM "{email}") SINCE "{start_date_str}" BEFORE "{end_date_str}"'
-    search_criteria = f'(FROM "{email_address}") SENTSINCE "{start_date_str}" SENTSINCE "{end_date_str}"'
+    # IMAP BEFORE is exclusive and day-granular, so search up to the day after end_date.
+    end_date_str = (end_date + timedelta(days=1)).strftime("%d-%b-%Y")
+
+    # The old criteria used SENTSINCE twice, which only matched replies sent on the
+    # day of the follow-up, so most repliers still got the follow-up.
+    search_criteria = f'(FROM "{email_address}" SINCE "{start_date_str}" BEFORE "{end_date_str}")'
     result, email_ids = imap_client.search(None, search_criteria)
   
     if result == 'OK':

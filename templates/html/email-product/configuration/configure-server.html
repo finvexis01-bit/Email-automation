@@ -41,6 +41,11 @@
                             placeholder="Host">
                     <select class="form-select" onchange="updateHost()">
                         <option value="">Select host</option>
+                        <option value="smtppro.zoho.com">Zoho Mail - own domain (zoho.com)</option>
+                        <option value="smtp.zoho.com">Zoho Mail - @zohomail.com (zoho.com)</option>
+                        <option value="smtppro.zoho.eu">Zoho Mail - own domain (zoho.eu)</option>
+                        <option value="smtppro.zoho.in">Zoho Mail - own domain (zoho.in)</option>
+                        <option value="smtppro.zoho.com.au">Zoho Mail - own domain (zoho.com.au)</option>
                         <option value="smtp.gmail.com">Gmail</option>
                         <option value="smtp-mail.outlook.com">Outlook</option>
                         <option value="smtp.mail.yahoo.com">Yahoo Mail</option>
@@ -54,6 +59,7 @@
                             placeholder="Port">
                     <select class="form-select" onchange="updatePort()">
                         <option value="465" selected>Select Port (default 465)</option>
+                        <option value="465">Zoho Mail (SSL)</option>
                         <option value="587">Gmail</option>
                         <option value="587">Outlook</option>
                         <option value="465">Yahoo Mail</option>
@@ -67,6 +73,11 @@
                             placeholder="Host">
                     <select class="form-select" onchange="updateImapHost()">
                         <option value="">Select host</option>
+                        <option value="imappro.zoho.com">Zoho Mail - own domain (zoho.com)</option>
+                        <option value="imap.zoho.com">Zoho Mail - @zohomail.com (zoho.com)</option>
+                        <option value="imappro.zoho.eu">Zoho Mail - own domain (zoho.eu)</option>
+                        <option value="imappro.zoho.in">Zoho Mail - own domain (zoho.in)</option>
+                        <option value="imappro.zoho.com.au">Zoho Mail - own domain (zoho.com.au)</option>
                         <option value="imap.gmail.com">Gmail</option>
                         <option value="outlook.office365.com">Outlook</option>
                         <option value="imap.mail.yahoo.com">Yahoo mail</option>
@@ -99,6 +110,13 @@
             For people using Gmail please refer the below guide on how to generate an app password
             <a href="https://stackoverflow.com/a/73214197/15993687" target="_blank"
                 rel="noreferrer" class="tw-underline tw-text-blue-600"  >Generating app password</a>
+        </div>
+
+        <div class="tw-text-md tw-mt-2">
+            <b>Zoho Mail:</b> use port 465. In Zoho, turn on IMAP access (Settings &gt; Mail Accounts &gt; IMAP)
+            and, if two-factor authentication is on, create an application-specific password
+            (accounts.zoho.com &gt; Security &gt; App Passwords) and enter it here.
+            Pick the host that matches the domain you sign in to Zoho with (zoho.com, zoho.eu, zoho.in...).
         </div>
 
         <ol>

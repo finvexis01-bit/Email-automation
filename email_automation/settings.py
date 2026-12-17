@@ -166,6 +166,18 @@ else:
     # EMAIL_USE_TLS = True
     EMAIL_USE_SSL = True
 
+# Cold-outreach pacing. Each campaign waits a random number of seconds in this
+# range between two emails. Zoho Mail suspends outgoing mail for accounts that
+# send bursts, so keep this generous (defaults: 60-180 s, about 30 emails/hour).
+EMAIL_SEND_DELAY_MIN = int(env.get_value('EMAIL_SEND_DELAY_MIN', default='60'))
+EMAIL_SEND_DELAY_MAX = int(env.get_value('EMAIL_SEND_DELAY_MAX', default='180'))
+
+# Adds a List-Unsubscribe header (mailto: your own address) to every campaign email.
+EMAIL_ADD_LIST_UNSUBSCRIBE = bool(int(env.get_value('EMAIL_ADD_LIST_UNSUBSCRIBE', default='1')))
+
+# In DEBUG, saving an email configuration skips the SMTP/IMAP login test unless this is 1.
+VERIFY_SMTP_IN_DEBUG = bool(int(env.get_value('VERIFY_SMTP_IN_DEBUG', default='0')))
+
 EMAIL_FROM_SIGNATURE = 'Best regards, Atmailwin Team'
 EMAIL_FROM = 'info@atmailwin.com'
 EMAIL_FROM_NAME = 'AtMailWin'
@@ -325,7 +337,7 @@ if DEBUG:
     # GS_QUERYSTRING_AUTH = True  # Optional: Enable querystring authentication
 
 
-else:
+elif env.get_value('BUCKET_NAME', default=''):
     MEDIA_URL = '/media/'
 
     # Define the storage settings for media files
@@ -338,6 +350,11 @@ else:
     GS_DEFAULT_ACL = "publicRead"  # Optional: Set ACL for public access
     GS_QUERYSTRING_AUTH = True  # Optional: Enable querystring authentication
     GS_FILE_OVERWRITE = False # prevent overwriting
+
+else:
+    # Self-hosted on a single server: keep uploads (contact sheets, attachments)
+    # on local disk in MEDIA_ROOT. The web and celery processes must share this folder.
+    MEDIA_URL = '/media/'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/4.0/ref/settings/#default-auto-field
