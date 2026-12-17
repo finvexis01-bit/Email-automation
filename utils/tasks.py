@@ -1,6 +1,7 @@
 import io
 import json
 import time
+import random
 import imaplib
 import smtplib
 import requests
@@ -89,30 +90,19 @@ def run_schedule_email(campaign_id):
         if campaign.schedule == False:
              return
 
-        if settings.DEBUG:
-            url = settings.MEDIA_DOMAIN + sheet.url
-
-        else:
-            url = sheet.url
-
-        response = requests.get(url, timeout=20)  # Fetch CSV data from the URL
-        # logger.info(f"media url {settings.MEDIA_DOMAIN + sheet.url}")
-
-        if response.status_code not in [200, 201]:
-            logger.info(f"request exited with status {response.status_code}")
-            campaign = EmailCampaignTemplate.objects.filter(id=campaign_id).update(error="request error {response.status_code}")
-
-            return
-            
+        # Read the contact sheet straight from storage. This works for local disk
+        # and for cloud buckets alike, instead of downloading it over HTTP.
+        with sheet.open('rb') as f:
+            raw = f.read()
 
         if extension.lower() == 'csv':
-            data = pd.read_csv(io.StringIO(response.text))
+            data = pd.read_csv(io.BytesIO(raw))
 
         elif extension.lower() == 'xls':
-            data = pd.read_excel(io.BytesIO(response.content))
+            data = pd.read_excel(io.BytesIO(raw))
 
         elif extension.lower() == 'xlsx':
-            data = pd.read_excel(io.BytesIO(response.content), engine='openpyxl')
+            data = pd.read_excel(io.BytesIO(raw), engine='openpyxl')
              
         else:
             logger.info(f"File doesn't have proper extension")
@@ -135,8 +125,17 @@ def run_schedule_email(campaign_id):
             imap_client = imaplib.IMAP4_SSL(campaign.email.imap_host)
             imap_client.login(campaign.email.email, campaign.email.password)
         
-        except imaplib.IMAP4.error:
+        except Exception as e:
+            logger.info(f"IMAP login failed: {e}")
             imap_client = None
+
+        if imap_client is None and campaign.email_send_rule != EMAIL_SEND_RULES.ALL:
+            # A follow-up that should skip people who replied must never go out
+            # blind, or prospects who already answered get chased again.
+            campaign.error = (campaign.error or '') + "\nIMAP login failed, so replies could not be checked. Follow-up not sent."
+            campaign.scheduled = False
+            campaign.save()
+            return
 
         if campaign.email_send_rule == EMAIL_SEND_RULES.ALL:
             pass
@@ -157,6 +156,14 @@ def run_schedule_email(campaign_id):
 
         plain_body = get_plain_text_from_html(body)
        
+
+        # Blank cells come through as NaN; render them as empty strings so
+        # "{% if company %}" and "Hi {{first_name}}" behave as expected.
+        data = data.fillna('')
+
+        delay_min = getattr(settings, 'EMAIL_SEND_DELAY_MIN', 0)
+        delay_max = max(getattr(settings, 'EMAIL_SEND_DELAY_MAX', 0), delay_min)
+        unsubscribe_email = campaign.email.email if getattr(settings, 'EMAIL_ADD_LIST_UNSUBSCRIBE', True) else None
 
         html_context = {
             'from_name': campaign.email.name,
@@ -181,14 +188,21 @@ def run_schedule_email(campaign_id):
             attachments.append(attachment)
 
 
-        for _, row_dict in data.iterrows():
+        for index, (_, row_dict) in enumerate(data.iterrows()):
             email_address = row_dict[campaign.campaign.email_lookup]
             recipient_list = [email_address]
 
+            if index > 0 and delay_max > 0:
+                # Space sends out. Zoho (like most providers) blocks outgoing mail
+                # for accounts that send bursts of near-identical messages.
+                time.sleep(random.uniform(delay_min, delay_max))
+
             if campaign.smtp_error_count > 10:
-                campaign.error += "\nToo many failed failed emails"
+                campaign.error = (campaign.error or '') + "\nToo many failed emails"
                 campaign.campaign.discontinued = True
+                campaign.campaign.save()
                 campaign.scheduled = False
+                campaign.sent_count = sent_count
                 campaign.save()         
                 return
 
@@ -196,7 +210,7 @@ def run_schedule_email(campaign_id):
             
                 connection = EmailBackend(fail_silently=False, **smtp_settings)
 
-                html_context.update(row_dict)
+                html_context.update(row_dict.to_dict())
 
                 send_email_with_attachments(
                     subject=subject,
@@ -207,7 +221,9 @@ def run_schedule_email(campaign_id):
                     recipient_list=recipient_list,
                     attachments=attachments,
                     connection=connection,
-                    imap_client=imap_client
+                    imap_client=imap_client,
+                    from_name=campaign.email.name,
+                    unsubscribe_email=unsubscribe_email,
                 )
                 # logger.info(f"mail sent")
 
@@ -217,7 +233,8 @@ def run_schedule_email(campaign_id):
             except (smtplib.SMTPAuthenticationError) as e:
                 logger.info(f"Auth error {e}")
                 campaign.campaign.discontinued = True
-                campaign.error += '\nAuthentication error'
+                campaign.campaign.save()
+                campaign.error = (campaign.error or '') + '\nAuthentication error'
                 campaign.save()
                 return
 
@@ -234,9 +251,6 @@ def run_schedule_email(campaign_id):
                 logger.info(f"exception: {e}")
 
 
-            if campaign.sent_count % 10 == 0:
-                time.sleep(0.5) # sleep half a second to allow other processes to continue
-
         campaign.completed = True
         campaign.scheduled = False
         campaign.sent_count = sent_count
@@ -245,9 +259,9 @@ def run_schedule_email(campaign_id):
     except EmailCampaignTemplate.DoesNotExist as e:
         pass
 
-    except (requests.RequestException) as e:
-        campaign = EmailCampaignTemplate.objects.filter(id=campaign_id).update(error="request error occured")
-        logger.info(f"request error: {e}")
+    except Exception as e:
+        EmailCampaignTemplate.objects.filter(id=campaign_id).update(error=f"Campaign failed: {e}")
+        logger.exception(f"Campaign {campaign_id} failed: {e}")
 
     # except Exception as e:
     #     campaign = EmailCampaignTemplate.objects.filter(id=id).update(error=f"An error occurred on our end {e}")

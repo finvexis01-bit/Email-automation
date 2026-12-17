@@ -44,10 +44,13 @@ def get_plain_text_from_html(html_content: str):
 
 
 def is_valid_mail(email: str):
-    email_validator.SPECIAL_USE_DOMAIN_NAMES    
+    if not isinstance(email, str) or not email.strip():
+        return None # blank cells in the sheet come through as NaN
 
     try:
-        validated_email = email_validator.validate_email(email)
+        # check_deliverability looks up the domain's MX records, which catches
+        # typo'd domains before they bounce and hurt your sender reputation.
+        validated_email = email_validator.validate_email(email.strip(), check_deliverability=True)
 
     except email_validator.EmailNotValidError:
         return None

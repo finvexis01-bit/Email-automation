@@ -27,6 +27,8 @@ Experience an advanced career journey with us! 🚀
 
 ----
 
+> **Using Zoho Mail for bookkeeping outreach?** See [docs/ZOHO_SETUP.md](docs/ZOHO_SETUP.md) for Zoho settings, sending limits and a ready-made 3-step bookkeeping sequence (`python manage.py seed_bookkeeping_templates you@yourfirm.com`).
+
 ## Features
 
 * Create dynamic email templates.
